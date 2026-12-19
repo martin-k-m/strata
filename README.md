@@ -16,6 +16,61 @@ in a framework. The library has no runtime dependencies at all; the only externa
 jar in the repository is RocksDB, used by the benchmark source set to compare
 against, and it is not on the library's classpath.
 
+## At a glance
+
+**What it is.** A log-structured (LSM-tree) key-value store in Java 21 with no
+runtime dependencies. It supports `put`, `get`, `delete`, ordered `scan`,
+atomic write batches and snapshots, and it has a small command-line tool.
+
+**Run it.** You need JDK 21 and Gradle, or Docker.
+
+```bash
+gradle test                                   # the fast suite
+gradle slowTest                               # crash fuzzing, concurrency, multi-level oracle
+gradle run --args="put mydir foo bar"         # use it from a shell
+gradle run --args="get mydir foo"
+```
+
+Without a local JDK, `docker run --rm -v "$PWD":/app -w /app gradle:8.10-jdk21 gradle test`
+runs the fast suite in a container.
+
+**What is tested.**
+
+- The write-ahead log is truncated at every byte offset and every byte is flipped
+  in turn. Each reopen must give a valid prefix of the write history and never
+  surface a value that was never written.
+- The directory a crash in the middle of a compaction leaves behind is built by
+  hand and reopened from both sides of the commit.
+- Readers run against a live writer while it flushes and compacts.
+- The store is compared with an in-memory `TreeMap` over thousands of random
+  operations, with and without tables spilling to disk.
+- The fast suite runs on every push and pull request. The slow suite runs nightly.
+
+**The hard part.** Compaction. A compaction writes new tables and then deletes the
+old ones, so a crash in between leaves both sets on disk. The first version
+returned overwritten values and brought back deleted keys after such a crash
+(STRATA-2 in [docs/BUGS.md](docs/BUGS.md)). The fix is a manifest that names the
+live tables and is replaced in one atomic rename, so recovery sees the whole old
+set or the whole new one. The concurrency tests found a second bug, where a
+compaction could break a concurrent read (STRATA-1).
+
+**Limits.**
+
+- One writer, and one process per store directory.
+- Every `put` fsyncs the log, so write speed is bound by the disk.
+  `openWithoutSync` turns the fsync off, so durability is the default and not an
+  invariant. No test asserts that the sync happens before `put` returns.
+- No network layer and no replication. [quorum](https://github.com/martin-k-m/quorum)
+  is the replicated layer.
+- Block checksums catch bit rot and torn writes, not someone editing a block and
+  its checksum.
+- A batch is atomic across a crash, but a concurrent reader can see one half
+  applied.
+- The numbers in [docs/BENCHMARKS.md](docs/BENCHMARKS.md) were taken before
+  compaction moved to a background thread and have not been retaken on the same
+  machine.
+- The command line handles plain single-line UTF-8 text only.
+
 The name is the data structure. An LSM tree keeps data in sorted **layers**:
 a mutable one in memory over a stack of immutable ones on disk, and answers a
 read by looking down through the strata until it finds the key.
@@ -349,11 +404,9 @@ Not done yet:
   not been done elsewhere: a re-measurement under different load at a different
   commit is a second observation, not a correction.
 
-
-
-The `Store` interface above these does not change as they land. `snapshot()`
-and `write(batch)` are on `StrataStore` rather than on `Store`, so the interface
-is still the four operations it was: a store that cannot pin a table set has
+The `Store` interface did not change as these landed. `snapshot()` and
+`write(batch)` are on `StrataStore` rather than on `Store`, so the interface is
+still the four operations it was: a store that cannot pin a table set has
 nothing to return, and one without a log has no unit to make atomic.
 
 ## License

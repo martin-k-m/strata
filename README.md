@@ -267,6 +267,19 @@ the end and `scan mydir "" c` runs from the start up to but not including `c`.
 An unknown command or a wrong argument count prints a short usage to stderr and
 exits 2.
 
+What the commands print, one after the other on an empty directory. This was run
+with `java` directly on the `Cli` class that `gradle run` starts, so Gradle's own
+progress lines are not shown:
+
+```
+put mydir foo bar     ok
+get mydir foo         bar
+get mydir nope        (prints nothing, exit code 1)
+scan mydir            foo<TAB>bar
+info mydir            keys: 1
+                      sstables: 0 over 0 levels
+```
+
 Keys and values are UTF-8 text, encoded to bytes for the store. Values with a
 tab or a newline are out of scope, because `scan` prints one `key\tvalue` pair
 per line, so keep keys and values to plain single-line text. Each invocation

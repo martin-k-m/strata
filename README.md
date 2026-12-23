@@ -139,7 +139,7 @@ The first guarantee is the default, not an invariant: `openWithoutSync` turns th
 | Nightly history | 39 of the last 40 runs passed, up to 22 December 2026 |
 | Model check | The store is compared with an in-memory `TreeMap` over thousands of random operations, with and without tables spilling to disk |
 
-One concurrency test also checks that it did enough work: more than 1,000 keys written in its 4 seconds. A slow disk can miss that. In one local run inside Docker it wrote 938 and failed that check.
+One concurrency test also requires more than 1,000 keys written in its 4 seconds, which a slow disk can miss.
 
 ```bash
 gradle test       # fast suite

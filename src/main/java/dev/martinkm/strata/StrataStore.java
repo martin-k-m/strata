@@ -907,8 +907,8 @@ public final class StrataStore implements Store {
             //
             // CLOSED UNDER OVERLAP, which is the part that has to be right. A table
             // is consumed whole, so every key it holds must have all its other
-            // versions in the same job: if an older value were merged into level 1
-            // while a newer one stayed in level 0, a read would find the older
+            // versions in the same job: if a newer value were merged into level 1
+            // while an older one stayed in level 0, a read would find the older
             // first at the shallower level and answer with it. So the group grows
             // until no table outside it overlaps its range, and the range used
             // against level 1 is the union of the group rather than of the seed.

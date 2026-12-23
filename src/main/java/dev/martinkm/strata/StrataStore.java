@@ -79,9 +79,11 @@ import java.util.stream.StreamSupport;
  * amplification. A lookup asks only the tables whose key range holds the key: the
  * level-0 tables that cover it and at most one table per level below (see
  * {@code candidates}). A table that overlaps nothing in the level below moves down
- * without being rewritten (see {@code moveTable}). It is an honest simplification of a real engine: level 0 tables
- * usually span most of the key range, so an L0 into L1 merge still tends to rewrite
- * much of level 1.
+ * without being rewritten (see {@code moveTable}).
+ *
+ * <p>It is an honest simplification of a real engine: level 0 tables usually span
+ * most of the key range, so an L0 into L1 merge still tends to rewrite much of
+ * level 1.
  *
  * <h2>Background compaction</h2>
  *

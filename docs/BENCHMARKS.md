@@ -9,7 +9,7 @@ Nothing is estimated, extrapolated or copied from anywhere else.
 The tables below use 50,000 keys, which is one or two levels. For block reads,
 latency and write amplification on a deeper store, before and after the key range
 check and the table move, see [results/read-write.csv](results/read-write.csv),
-made by `python3 tools/compare.py --write`. The tables below were taken before
+from `python3 tools/compare.py --quick`. The tables below were taken before
 that change.
 
 ## Read this first: the timing tables predate background compaction

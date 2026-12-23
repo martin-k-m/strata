@@ -86,7 +86,7 @@ flowchart LR
 
 **Flushing.** When the memtable reaches its limit (100,000 entries by default), it is written out as sorted files (SSTables), split into up to four by key. Then the manifest, the list of live table files, is replaced in one atomic rename, and only then is the log emptied.
 
-**Reading.** `get` looks in the memtable, then in the tables from newest to oldest, and stops at the first hit. Each table has a bloom filter, which lets a read skip a table that cannot hold the key, and a sparse index with one entry every 16 keys.
+**Reading.** `get` looks in the memtable, then in the tables whose key range holds the key, newest first: any level 0 table that covers it, then at most one table in each level below. It stops at the first hit. Each table has a bloom filter, which lets a read skip a table that cannot hold the key, and a sparse index with one entry every 16 keys.
 
 **Deleting.** A delete writes a marker (a tombstone) that hides older values in deeper files. A compaction drops it once it reaches the deepest level that holds data.
 
@@ -116,6 +116,26 @@ The reasons behind these choices are in [docs/DECISIONS.md](docs/DECISIONS.md).
 **Level 0 grouping.** A compaction takes a group of level 0 files that is closed under key overlap. If it did not, a newer value of a key could move down to level 1 while an older one stayed in level 0, and a read would find the older one first.
 
 </details>
+
+## One table per level, and moves
+
+![Block reads per lookup, median lookup time and write amplification, before and after](docs/img/read-write.svg)
+
+A lookup used to ask every table. Now it asks only tables whose key range holds the key. Compaction used to rewrite a table even when nothing below overlapped it. Now it moves the file. [EXPLAIN.md](EXPLAIN.md) says how.
+
+| 40,000 keys, 80 tables, 4 levels | Before | After |
+|---|---:|---:|
+| Block reads, present key | 1.79 | 1.00 |
+| Block reads, missing key | 1.68 | 0.03 |
+| Write amplification, keys in order | 4.77 | 3.11 |
+| Write amplification, keys shuffled | 14.71 | 14.05 |
+
+```bash
+python3 tools/compare.py --quick --check   # this table, needs JDK 21 and git history
+python3 tools/plant_bugs.py                # break the new code and check the tests notice
+```
+
+The counts repeat exactly and CI checks them. Times in the figure are from one run and are reads the operating system can serve from memory. The median for a present key in order barely moved (17.9 to 17.3 microseconds). Claude Code helped build this.
 
 ## What it guarantees
 

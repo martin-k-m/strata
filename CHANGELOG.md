@@ -6,6 +6,18 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- A lookup asks only the tables whose key range holds the key: the covering
+  level-0 tables and at most one table per level below.
+- A table that overlaps nothing in the next level is moved there by a hard link
+  instead of being rewritten. The file format is unchanged.
+- A block with a damaged length now raises `ChecksumException`.
+
+### Added
+- `tools/compare.py`, block reads, latency and write amplification against the
+  store before the two changes above, and `tools/plant_bugs.py`, which breaks the
+  new code on purpose and checks the tests notice.
+
 ## [0.1.0] - 2026-09-16
 
 ### Added

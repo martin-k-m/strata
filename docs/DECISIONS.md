@@ -27,6 +27,41 @@ of the key range, so an L0-into-L1 merge still rewrites much of level 1. A real
 engine limits that with partitioned level-0 tables or a sub-compaction split;
 strata does not.
 
+## A lookup asks one table per level, by key range
+
+The first version asked every table and let the bloom filter say no. That reads
+well until the store has hundreds of tables: each filter is wrong a few percent of
+the time, and the wrong answers add up into real block reads. On 200 tables a
+missing key cost more than four block reads.
+
+Levels below 0 are runs of disjoint key ranges in key order, so a binary search on
+the ranges finds the one table that could hold a key. Level 0 tables may overlap,
+so each one whose range covers the key is asked, newest first.
+
+The price is that a wrong range now hides data. So both ends of a table's range are
+read from its data blocks, which are checksummed, and not from the index, which is
+not. A damaged first block falls back to the index key so that the store still
+opens and the read of that block raises. That costs one extra block read per table
+at open.
+
+## A table with nothing under it moves instead of being rewritten
+
+When the next level has no table overlapping the one being pushed down, rewriting
+it produces the same bytes under a new name. The level is part of the file name, so
+the move is a hard link under the new name, the usual manifest commit, and the
+removal of the old name. A crash on either side of the commit leaves one orphan
+name, which open already deletes, and the data stays reachable through the other.
+No file format changed.
+
+The alternative was to record the level in the manifest instead of the name, which
+avoids the link but changes the manifest format and leaves names that lie about
+where a table is. A filesystem without hard links falls back to the rewrite.
+
+Two cases are still rewritten. Level 0 tables are small slices of one flush, and
+merging them is what makes full-sized tables. A table with a delete marker that
+would land in the deepest level is rewritten so the marker is dropped, which means
+reading the table first to look for one.
+
 ## ConcurrentSkipListMap for the memtable
 
 The memtable is a `java.util.concurrent.ConcurrentSkipListMap`. The alternative
@@ -52,7 +87,9 @@ gap, not an oversight.
 
 Every table carries a bloom filter sized at ten bits per key with seven hash
 positions, derived by double hashing rather than seven separate hashes. Ten bits
-per key puts the false-positive rate near one percent, and seven is close to the
+per key would put the false-positive rate near one percent with ideal hashes
+(measured here: 1.7% at 2,000 keys and 3.2% at 500, because the two hashes are
+simple ones), and seven is close to the
 optimal number of hashes at that density.
 
 The alternative was to size the filter per level. A filter is only useful on a

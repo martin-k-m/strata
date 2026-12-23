@@ -16,8 +16,9 @@ import java.util.Arrays;
  * <p>Bits are set by double hashing: two 64-bit hashes of the key are combined as
  * {@code h1 + i*h2} to derive {@code k} independent-enough positions, the standard
  * trick that avoids computing {@code k} separate hashes without measurably worse
- * false-positive rates. Sizing targets ten bits per key, which puts the false
- * positive rate near one percent.
+ * false-positive rates. Sizing is ten bits per key. An ideal filter of that size
+ * with seven hashes would pass under one percent of absent keys; these two simple
+ * hashes pass more, 1.7% measured on 2,000 benchmark keys and 3.2% on 500.
  */
 final class BloomFilter {
 

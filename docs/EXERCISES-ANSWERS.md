@@ -22,13 +22,13 @@ an fsync.
 
 **2. A miss is cheaper than a hit.**
 
-A miss touches no table's data at all. Every bloom filter answers "definitely
-absent", so the read returns without a single disk read, block decode or checksum
+A miss usually touches no table's data at all. Every bloom filter asked answers
+"definitely absent", so the read returns without a single disk read, block decode or checksum
 check. A hit has to locate the block through the sparse index, read it, verify its
 CRC and decode it. At p50 the miss (700 ns) even beats the memtable hit (800 ns).
 
 It is the return on ten bits per key of bloom filter at k = 7, which puts the false
-positive rate near one percent. Those bits are paid once per key at write time,
+positive rate between one and a few percent. Those bits are paid once per key at write time,
 cost 1.25 bytes per key on disk and in heap, and are refunded on every negative
 lookup forever.
 

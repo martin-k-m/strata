@@ -4,6 +4,14 @@ Every number here came out of a run of the harness in [bench/](../bench) on the
 machine described below. The command that produced each table is printed above it.
 Nothing is estimated, extrapolated or copied from anywhere else.
 
+## Newer: a store with several levels
+
+The tables below use 50,000 keys, which is one or two levels. For block reads,
+latency and write amplification on a deeper store, before and after the key range
+check and the table move, see [results/read-write.csv](results/read-write.csv),
+made by `python3 tools/compare.py --write`. The tables below were taken before
+that change.
+
 ## Read this first: the timing tables predate background compaction
 
 These tables were taken with compaction running on the writer's thread. Background

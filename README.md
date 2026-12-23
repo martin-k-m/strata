@@ -1,19 +1,17 @@
 # strata
 
-**strata is a key-value store in Java that keeps data safe on disk with a log-structured merge tree (LSM tree), written from the write path up.**
+**strata is a key-value store in Java that keeps data safe on disk with a log-structured merge tree (LSM tree), written from the write path up.** It supports `put`, `get`, `delete`, ordered `scan`, atomic write batches and snapshots, and the library has no runtime dependencies.
 
 [![CI](https://github.com/martin-k-m/strata/actions/workflows/ci.yml/badge.svg)](https://github.com/martin-k-m/strata/actions/workflows/ci.yml)
 [![Nightly](https://github.com/martin-k-m/strata/actions/workflows/nightly.yml/badge.svg)](https://github.com/martin-k-m/strata/actions/workflows/nightly.yml)
 
-![Terminal session: three keys are written, the end of the log is cut off, and the store reopens with the first two keys intact](docs/img/cli.png)
+**Measured:** 70 fast tests and 11 slow tests passed (CI and nightly, 22 December 2026). The slow suite cuts the log at every byte offset and reopens the store each time. [All results](#how-it-was-tested).
+
+<img src="docs/img/cli.png" width="640" alt="Terminal session: three keys are written, the end of the log is cut off, and the store reopens with the first two keys intact">
 
 *Real output. Cutting 5 bytes off the log is what a crash in the middle of a write leaves behind. The store drops the torn record and opens with the rest.*
 
-It supports `put`, `get`, `delete`, ordered `scan`, atomic write batches and snapshots, and has a small command line tool. The library has no runtime dependencies. The only external jar is RocksDB, used by the benchmark code to compare against.
-
-It is written to be read: every decision about durability and ordering is in plain sight. It is the same design family as RocksDB and LevelDB.
-
-## Quick start
+## Run it
 
 You need JDK 21 and Gradle.
 
@@ -33,6 +31,12 @@ Without a local JDK, build and test in a container:
 ```bash
 docker run --rm -v "$PWD":/app -w /app gradle:8.10-jdk21 gradle test
 ```
+
+Claude Code helped build this project.
+
+It has a small command line tool. The only external jar is RocksDB, used by the benchmark code to compare against. It is written to be read: every decision about durability and ordering is in plain sight. It is the same design family as RocksDB and LevelDB.
+
+## Using it
 
 ### Command line
 
@@ -169,7 +173,7 @@ Without Gradle, `bench/bootstrap.ps1` fetches a JDK and the RocksDB jar into `be
 
 - One writer at a time, and one process per store directory. Nothing locks the directory, so do not open it twice.
 - Every `put` fsyncs the log, so write speed is bound by the disk. Use a batch to pay once for many writes.
-- No network layer and no replication. [quorum](https://github.com/martin-k-m/quorum) is a separate project about replication.
+- No network layer and no replication. [mkm-raft](https://github.com/martin-k-m/mkm-raft) is a separate project about replication.
 - Checksums cover data blocks, log records and the manifest. A table's index, bloom filter and footer have no checksum, so damage there is not detected.
 - Checksums catch accidental damage, not someone who edits a block and its checksum.
 - A batch is atomic across a crash, but a concurrent reader can see part of it applied.

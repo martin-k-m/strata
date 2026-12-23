@@ -100,8 +100,10 @@ class StrataTrivialMoveTest {
                     "no orphan at " + image.stage() + ", so this crash tests nothing");
             try (StrataStore store = StrataStore.open(image.dir(), 8)) {
                 assertHolds(store, image.acknowledged());
-                assertTrue(named.containsAll(sstNames(image.dir())), "an orphan survived the reopen");
             }
+            // Checked after the close: the reopened store compacts, so files appear.
+            assertEquals(Set.copyOf(Manifest.read(image.dir()).orElseThrow().names()),
+                    Set.copyOf(sstNames(image.dir())), "an orphan survived the reopen");
         }
     }
 

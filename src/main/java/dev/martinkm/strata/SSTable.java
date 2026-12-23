@@ -363,7 +363,13 @@ final class SSTable {
             Bytes firstKey = null;
             Bytes lastKey = null;
             if (entryCount > 0) {
-                firstKey = readBlockRaw(ch, path, 0).entries()[0].key();
+                try {
+                    firstKey = readBlockRaw(ch, path, 0).entries()[0].key();
+                } catch (ChecksumException damaged) {
+                    // One damaged block must not stop the store opening. The index
+                    // holds the same key, and a read of the block still raises.
+                    firstKey = indexKeys[0];
+                }
                 long lastOffset = indexOffsets[indexCount - 1];
                 Block last = readBlockRaw(ch, path, lastOffset);
                 // A damaged index offset could name an earlier block, which passes its
@@ -631,6 +637,10 @@ final class SSTable {
         header.flip();
         int payloadLen = header.getInt();
         int expectedCrc = header.getInt();
+        // A damaged length must not size an allocation or read past the file.
+        if (payloadLen < 5 || payloadLen > ch.size() - offset - 8) {
+            throw new ChecksumException(path, offset);
+        }
 
         ByteBuffer region = readAt(ch, offset + 8, payloadLen);
         region.flip();

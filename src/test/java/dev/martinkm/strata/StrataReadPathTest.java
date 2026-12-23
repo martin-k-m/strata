@@ -127,6 +127,24 @@ class StrataReadPathTest {
         assertThrows(ChecksumException.class, () -> StrataStore.open(dir, 1_000).close());
     }
 
+    @Test
+    void aDamagedBlockLengthIsAChecksumFailureAndTheStoreStillOpens(@TempDir Path dir)
+            throws IOException {
+        try (StrataStore store = StrataStore.open(dir, 1_000)) {
+            for (int i = 0; i < 100; i++) store.put(key(i), value(i));
+            store.flush();
+        }
+        Path table = tables(dir).get(0);
+        byte[] bytes = Files.readAllBytes(table);
+        ByteBuffer.wrap(bytes).putInt(0, Integer.MAX_VALUE - 8); // the first block's length
+        Files.write(table, bytes);
+
+        try (StrataStore store = StrataStore.open(dir, 1_000)) {
+            assertThrows(ChecksumException.class, () -> store.get(key(0)));
+            assertArrayEquals(value(99), store.get(key(99)).orElseThrow());
+        }
+    }
+
     private static List<Path> tables(Path dir) throws IOException {
         try (Stream<Path> files = Files.list(dir)) {
             return files.filter(p -> p.getFileName().toString().endsWith(".sst")).sorted().toList();

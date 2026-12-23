@@ -134,7 +134,7 @@ final class Manifest {
     }
 
     /** Without this the rename itself can be lost, and the write undone by a crash. */
-    private static void syncDirectory(Path dir) {
+    static void syncDirectory(Path dir) {
         try (FileChannel ch = FileChannel.open(dir, StandardOpenOption.READ)) {
             ch.force(true);
         } catch (IOException | UnsupportedOperationException e) {

@@ -356,14 +356,22 @@ final class SSTable {
             for (int i = 0; i < words.length; i++) words[i] = bloomBuf.getLong();
             BloomFilter bloom = BloomFilter.load(numBits, numHashes, words);
 
-            // The first and last keys bound the table's range, which the levels use to
-            // keep runs disjoint and to test two tables for overlap. The first key is
-            // the first indexed key; the last is the last entry of the last block.
-            Bytes firstKey = (indexCount > 0) ? indexKeys[0] : null;
+            // The first and last keys bound the table's range. A lookup skips the table
+            // when the key is outside it, so a wrong bound would hide a key that is
+            // there. Both are therefore read from data blocks, which are checksummed,
+            // and not from the index, which is not.
+            Bytes firstKey = null;
             Bytes lastKey = null;
             if (entryCount > 0) {
-                Entry[] lastEntries = readBlockRaw(ch, path, indexOffsets[indexCount - 1]).entries();
-                lastKey = lastEntries[lastEntries.length - 1].key();
+                firstKey = readBlockRaw(ch, path, 0).entries()[0].key();
+                long lastOffset = indexOffsets[indexCount - 1];
+                Block last = readBlockRaw(ch, path, lastOffset);
+                // A damaged index offset could name an earlier block, which passes its
+                // own checksum. Only the block that ends the data region is the last.
+                if (last.endOffset() != dataLen) {
+                    throw new ChecksumException(path, lastOffset);
+                }
+                lastKey = last.entries()[last.entries().length - 1].key();
             }
 
             long id = NEXT_ID.getAndIncrement();
@@ -392,6 +400,19 @@ final class SSTable {
         return lastKey;
     }
 
+    /** True if {@code key} lies between the first and last key, both included. */
+    boolean covers(Bytes key) {
+        return entryCount > 0 && firstKey.compareTo(key) <= 0 && key.compareTo(lastKey) <= 0;
+    }
+
+    /** True if any entry is a delete marker. Reads the table. */
+    boolean hasTombstone() {
+        for (Iterator it = scan(); it.hasNext(); ) {
+            if (it.next().tombstone()) return true;
+        }
+        return false;
+    }
+
     /** The length of the data block in bytes, a cheap proxy for the table's size. */
     long dataLen() {
         return dataLen;
@@ -403,11 +424,13 @@ final class SSTable {
      * key was deleted in this table.
      */
     Result get(byte[] key) {
-        // The bloom filter turns most misses into no disk work at all.
-        if (!bloom.mightContain(key)) return Result.ABSENT;
-        if (entryCount == 0) return Result.ABSENT;
-
         Bytes target = Bytes.wrap(key);
+        // A key outside the table's range is not in it. This comes before the filter
+        // because it is exact, where a filter can say "maybe" for a key that is not there.
+        if (!covers(target)) return Result.ABSENT;
+        // The bloom filter turns most remaining misses into no disk work at all.
+        if (!bloom.mightContain(key)) return Result.ABSENT;
+
         // The floor offset names the one block that could hold the key: the next
         // indexed key is strictly greater, so a present key sits in this block.
         Block block = readBlock(floorOffset(target));

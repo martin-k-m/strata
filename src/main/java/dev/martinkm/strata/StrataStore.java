@@ -76,8 +76,10 @@ import java.util.stream.StreamSupport;
  * where no older table can still hold the key it shadows.
  *
  * <p>This does less work per compaction than a single full merge, so it lowers write
- * amplification, and it bounds read amplification to roughly one table per level plus
- * the level-0 stack. It is an honest simplification of a real engine: level 0 tables
+ * amplification. A lookup asks only the tables whose key range holds the key: the
+ * level-0 tables that cover it and at most one table per level below (see
+ * {@code candidates}). A table that overlaps nothing in the level below moves down
+ * without being rewritten (see {@code moveTable}). It is an honest simplification of a real engine: level 0 tables
  * usually span most of the key range, so an L0 into L1 merge still tends to rewrite
  * much of level 1.
  *
@@ -277,6 +279,19 @@ public final class StrataStore implements Store {
 
     private long compactionsCompleted;
 
+    /** Tables that changed level without being rewritten. Guarded by the store's lock. */
+    private long tablesMoved;
+
+    /** How a move gives a table its new name. A test replaces it to refuse. */
+    volatile Linker linker = Files::createLink;
+
+    /** Called at the two crash points of a move, so a test can copy the directory there. */
+    volatile java.util.function.Consumer<String> moveHook = point -> {};
+
+    interface Linker {
+        void link(Path newName, Path existing) throws IOException;
+    }
+
     /** True between planning a job and installing it. Guarded by the store's lock. */
     private boolean compacting;
 
@@ -420,10 +435,11 @@ public final class StrataStore implements Store {
         // before clearing the memtable, so a key is present in at least one of the
         // two references we read here.
         ConcurrentNavigableMap<Bytes, byte[]> mem = memtable;
-        List<SSTable> tables = hold();
+        Bytes target = Bytes.wrap(key);
+        List<SSTable> tables = hold(target);
 
         try {
-            byte[] fromMem = mem.get(Bytes.wrap(key));
+            byte[] fromMem = mem.get(target);
             if (fromMem != null) {
                 return fromMem == TOMBSTONE ? Optional.empty() : Optional.of(fromMem.clone());
             }
@@ -453,8 +469,13 @@ public final class StrataStore implements Store {
      * <p>The caller must release every table it is given.
      */
     private List<SSTable> hold() {
+        return hold(null);
+    }
+
+    /** As {@link #hold()}, but only the tables that could hold {@code key}, if it is given. */
+    private List<SSTable> hold(Bytes key) {
         for (; ; ) {
-            List<SSTable> candidates = readOrder(levels);
+            List<SSTable> candidates = (key == null) ? readOrder(levels) : candidates(levels, key);
             List<SSTable> held = new ArrayList<>(candidates.size());
             boolean complete = true;
             for (SSTable table : candidates) {
@@ -470,6 +491,43 @@ public final class StrataStore implements Store {
             }
             for (SSTable table : held) table.release();
         }
+    }
+
+    /**
+     * The tables a lookup of {@code key} has to ask, newest first: every level-0
+     * table whose range covers the key, then at most one table from each level
+     * below. A level below 0 is a run of disjoint ranges in key order, so a binary
+     * search finds that one table, or finds that there is none.
+     */
+    private static List<SSTable> candidates(List<List<SSTable>> levels, Bytes key) {
+        List<SSTable> out = new ArrayList<>(levels.size() + 4);
+        for (int level = 0; level < levels.size(); level++) {
+            if (level == 0) {
+                for (SSTable table : levels.get(0)) {
+                    if (table.covers(key)) out.add(table);
+                }
+            } else {
+                SSTable table = findInRun(levels.get(level), key);
+                if (table != null) out.add(table);
+            }
+        }
+        return out;
+    }
+
+    private static SSTable findInRun(List<SSTable> run, Bytes key) {
+        int lo = 0, hi = run.size() - 1;
+        while (lo <= hi) {
+            int mid = (lo + hi) >>> 1;
+            SSTable table = run.get(mid);
+            if (key.compareTo(table.firstKey()) < 0) {
+                hi = mid - 1;
+            } else if (key.compareTo(table.lastKey()) > 0) {
+                lo = mid + 1;
+            } else {
+                return table;
+            }
+        }
+        return null;
     }
 
     @Override
@@ -820,8 +878,8 @@ public final class StrataStore implements Store {
     private record Job(int target, List<SSTable> sources, SSTable picked,
                        List<SSTable> targetOverlap, boolean dropTombstones) {}
 
-    /** The output of a job: the tables it wrote and what they cost in bytes. */
-    private record Output(List<SSTable> tables, long bytes) {}
+    /** The output of a job: its tables, the bytes written for them, and whether it was a move. */
+    private record Output(List<SSTable> tables, long bytes, boolean moved) {}
 
     /**
      * Plans, runs and installs compactions until the store closes.
@@ -942,10 +1000,48 @@ public final class StrataStore implements Store {
                 isDeepestPopulated(snapshot, target));
     }
 
-    /** The merge and the writes, with the lock released. */
+    /** The move, or the merge and the writes, with the lock released. */
     private Output runJob(Job job) {
+        if (canMove(job)) {
+            SSTable moved = moveTable(job.picked(), job.target());
+            if (moved != null) return new Output(List.of(moved), 0, true);
+        }
         List<Map.Entry<Bytes, byte[]>> merged = mergeSources(job.sources(), job.dropTombstones());
         return writeRun(merged, job.target());
+    }
+
+    /**
+     * True if the job's one table can change level as it is. That needs nothing in
+     * the target level to overlap it, so the run stays disjoint. It also must not
+     * carry a tombstone into the deepest level, because a rewrite would drop it there
+     * and a move would keep it. Level 0 jobs are never moves: their tables are the
+     * small slices of one flush, and merging them is what makes full-sized tables.
+     */
+    private static boolean canMove(Job job) {
+        return job.picked() != null
+                && job.targetOverlap().isEmpty()
+                && !(job.dropTombstones() && job.picked().hasTombstone());
+    }
+
+    /**
+     * Gives {@code table} a second name that says {@code target}, as a hard link, and
+     * opens it. Nothing is copied. The manifest commit in {@link #install} is what
+     * moves the table, and retiring the old one removes the old name. A crash before
+     * the commit leaves the new name as an orphan, and a crash after it leaves the
+     * old name as one; {@code open} deletes orphans, and the other name keeps the data.
+     *
+     * @return null if this filesystem will not link, in which case the caller rewrites
+     */
+    private SSTable moveTable(SSTable table, int target) {
+        Path path = dir.resolve(sstableName(target, nextSeq.getAndIncrement()));
+        try {
+            linker.link(path, table.path());
+        } catch (IOException | UnsupportedOperationException e) {
+            return null;
+        }
+        Manifest.syncDirectory(dir); // the new name is durable before the manifest says it
+        moveHook.accept("linked");
+        return SSTable.open(path, blockCache);
     }
 
     /**
@@ -974,6 +1070,10 @@ public final class StrataStore implements Store {
         // Outputs written, inputs not yet deleted. This is the instant the swap
         // becomes durable, and there is no other at which both sets are live.
         commitManifest();
+        if (output.moved()) {
+            tablesMoved++;
+            moveHook.accept("committed");
+        }
 
         // The consumed inputs are out of the level structure now, so no new read
         // will find them. A read that started before the line above may still be
@@ -1222,7 +1322,7 @@ public final class StrataStore implements Store {
             bytes += fileSize(path);
             out.add(SSTable.open(path, blockCache));
         }
-        return new Output(out, bytes);
+        return new Output(out, bytes, false);
     }
 
     /**
@@ -1316,6 +1416,22 @@ public final class StrataStore implements Store {
     /** Compactions installed since open. For tests. */
     synchronized long compactionsCompleted() {
         return compactionsCompleted;
+    }
+
+    /** Compactions that moved a table down without rewriting it. For tests. */
+    synchronized long tablesMoved() {
+        return tablesMoved;
+    }
+
+    /** How many tables a lookup of {@code key} would ask. For tests. */
+    int tablesToAsk(byte[] key) {
+        return candidates(levels, Bytes.wrap(key)).size();
+    }
+
+    /** True if a table in the deepest populated level holds a delete marker. For tests. */
+    synchronized boolean tombstoneAtTheBottom() {
+        int deepest = deepestLevel();
+        return deepest > 0 && levels.get(deepest).stream().anyMatch(SSTable::hasTombstone);
     }
 
     /** The thread that ran the last compaction, or null if none has. For tests. */

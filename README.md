@@ -74,24 +74,23 @@ Close a `scan` stream and a `Snapshot` when you are done. Each holds table files
 ## How it works
 
 ```mermaid
-flowchart TB
-    W["put, delete, write batch"] -->|1. append and fsync| LOG[("wal.log<br/>CRC on every record")]
-    W -->|2. apply| MEM["memtable<br/>sorted map in memory"]
-    MEM -->|"flush at 100,000 entries, then empty the log"| L0["level 0<br/>up to 4 files per flush<br/>key ranges may overlap"]
-    L0 -->|"16 files: background compaction"| L1["level 1<br/>4 files, ranges do not overlap"]
-    L1 -->|"over budget: one file moves down"| L2["level 2 and deeper<br/>each budget 4 times larger"]
-    MAN["manifest<br/>names the live files<br/>replaced by atomic rename"] -.->|"commits flushes and compactions"| L0
+flowchart LR
+    W["put, delete,<br/>write batch"] -->|"1. fsync"| LOG[("wal.log")]
+    W -->|"2. apply"| MEM["memtable<br/>in memory"]
+    MEM -->|"flush"| L0["level 0<br/>ranges may overlap"]
+    L0 -->|"at 16 files"| L1["level 1<br/>4 files"]
+    L1 -->|"over budget"| L2["level 2 and deeper<br/>each 4x larger"]
 ```
 
 **Writing.** A write goes to the log and is fsynced before it is applied in memory. The durable record can never be behind what a reader has seen. A batch is one log record under one CRC, so it is fsynced once and recovered whole or not at all.
 
-**Flushing.** When the memtable reaches its limit, it is written out as sorted files (SSTables), split into up to four by key. Then the manifest is replaced, and only then is the log emptied.
+**Flushing.** When the memtable reaches its limit (100,000 entries by default), it is written out as sorted files (SSTables), split into up to four by key. Then the manifest, the list of live table files, is replaced in one atomic rename, and only then is the log emptied.
 
 **Reading.** `get` looks in the memtable, then in the tables from newest to oldest, and stops at the first hit. Each table has a bloom filter, which lets a read skip a table that cannot hold the key, and a sparse index with one entry every 16 keys.
 
 **Deleting.** A delete writes a marker (a tombstone) that hides older values in deeper files. A compaction drops it once it reaches the deepest level that holds data.
 
-**Compaction.** It runs on its own thread. A compaction merges tables, keeps the newest value per key, writes new files, replaces the manifest and then retires the old files. Reads take no lock, so old files are reference counted and deleted by the last reader to leave. If level 0 grows to 48 files, writers wait for the compactor.
+**Compaction.** It runs on its own thread. From level 1 down, the files in a level do not overlap. A compaction merges tables, keeps the newest value per key, writes new files, replaces the manifest and then retires the old files. Reads take no lock, so old files are reference counted and deleted by the last reader to leave. If level 0 grows to 48 files, writers wait for the compactor.
 
 **Opening.** The store reads the manifest, deletes table files that it does not name, loads the rest and replays the log. A torn or corrupt record ends the replay and the log is truncated there.
 

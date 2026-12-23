@@ -28,3 +28,48 @@ jobs:
         with:
           name: test-results
           path: build/reports/tests/
+
+  # Block reads and bytes written, this store against the one before the table
+  # range check and the table move. Only counts are checked, never times.
+  read-write-counts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Compare before and after
+        run: python3 tools/compare.py --quick --check
+
+  # The tests have to fail when the code is broken on purpose.
+  planted-bugs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Plant bugs
+        run: python3 tools/plant_bugs.py
+
+  # A move is a hard link and the removal of a file that is open, which Windows
+  # filesystems do differently enough to run these there too.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Read path and table move tests
+        run: gradle test --tests "*StrataReadPathTest" --tests "*StrataTrivialMoveTest" --no-daemon --console=plain

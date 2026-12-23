@@ -89,6 +89,21 @@ class StrataReadPathTest {
     }
 
     @Test
+    void anOlderLevelZeroTableIsStillAskedWhenANewerOneCoversTheKey(@TempDir Path dir) {
+        try (StrataStore store = StrataStore.open(dir, 1_000)) {
+            for (int i = 0; i < 100; i++) store.put(key(i), value(i));
+            store.flush();
+            // Every tenth key again. The newer tables have key 5 inside their range
+            // and do not hold it, so the lookup has to go on to the older one.
+            for (int i = 0; i < 80; i += 10) store.put(key(i), value(-i));
+            store.flush();
+            assertTrue(store.tablesToAsk(key(5)) >= 2, "only one table covers key 5");
+            assertArrayEquals(value(5), store.get(key(5)).orElseThrow());
+            assertArrayEquals(value(-10), store.get(key(10)).orElseThrow());
+        }
+    }
+
+    @Test
     void aDamagedIndexKeyDoesNotHideATableFromLookups(@TempDir Path dir) throws IOException {
         // Forty keys flush as four tables of ten, one block each.
         try (StrataStore store = StrataStore.open(dir, 1_000)) {

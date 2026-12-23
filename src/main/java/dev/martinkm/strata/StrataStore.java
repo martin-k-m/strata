@@ -711,8 +711,17 @@ public final class StrataStore implements Store {
         // The number of live keys across every layer. This scans all tables, so it
         // is not cheap; it exists for tests and introspection, not the hot path.
         ConcurrentNavigableMap<Bytes, byte[]> mem = memtable;
-        List<SSTable> tables = readOrder(levels);
+        // Pinned the way get() and scan() pin theirs, so a compaction cannot close a
+        // table this walk is inside.
+        List<SSTable> tables = hold();
+        try {
+            return countLive(mem, tables);
+        } finally {
+            for (SSTable table : tables) table.release();
+        }
+    }
 
+    private static long countLive(ConcurrentNavigableMap<Bytes, byte[]> mem, List<SSTable> tables) {
         TreeMap<Bytes, Boolean> live = new TreeMap<>();
         // Oldest first so newer layers overwrite older ones for the same key.
         for (int i = tables.size() - 1; i >= 0; i--) {

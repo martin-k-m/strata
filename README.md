@@ -1,17 +1,11 @@
 # strata
 
-**strata is a key-value store in Java that keeps data safe on disk with a log-structured merge tree (LSM tree), written from the write path up.** It supports `put`, `get`, `delete`, ordered `scan`, atomic write batches and snapshots, and the library has no runtime dependencies.
+**A key-value store in Java that keeps data on disk in a log-structured merge tree (LSM tree), written from the write path up.** It supports `put`, `get`, `delete`, ordered `scan`, atomic write batches and snapshots. The library has no runtime dependencies.
 
 [![CI](https://github.com/martin-k-m/strata/actions/workflows/ci.yml/badge.svg)](https://github.com/martin-k-m/strata/actions/workflows/ci.yml)
 [![Nightly](https://github.com/martin-k-m/strata/actions/workflows/nightly.yml/badge.svg)](https://github.com/martin-k-m/strata/actions/workflows/nightly.yml)
 
-**Measured:** 70 fast tests and 11 slow tests passed (CI and nightly, 22 December 2026). The slow suite cuts the log at every byte offset and reopens the store each time. [All results](#how-it-was-tested).
-
-<img src="docs/img/cli.png" width="640" alt="Terminal session: three keys are written, the end of the log is cut off, and the store reopens with the first two keys intact">
-
-*Real output. Cutting 5 bytes off the log is what a crash in the middle of a write leaves behind. The store drops the torn record and opens with the rest.*
-
-## Run it
+## Try it
 
 You need JDK 21 and Gradle.
 
@@ -32,7 +26,11 @@ Without a local JDK, build and test in a container:
 docker run --rm -v "$PWD":/app -w /app gradle:8.10-jdk21 gradle test
 ```
 
-Claude Code helped build this project.
+<img src="docs/img/cli.png" width="640" alt="Terminal session: three keys are written, the end of the log is cut off, and the store reopens with the first two keys intact">
+
+*Real output. Cutting 5 bytes off the log is what a crash in the middle of a write leaves behind. The store drops the torn record and opens with the rest.*
+
+Built with Claude Code.
 
 It has a small command line tool. The only external jar is RocksDB, used by the benchmark code to compare against. It is written to be read: every decision about durability and ordering is in plain sight. It is the same design family as RocksDB and LevelDB.
 
